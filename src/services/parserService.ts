@@ -73,23 +73,27 @@ export class ParserService {
         pdfUrl = pdfLink.attr('href');
       }
 
-      // En JSF PrimeFaces, la descarga de archivo se encuentra en la última celda o usa un componente con ID en la fila
+      // En JSF PrimeFaces, la descarga de archivo se encuentra en la celda del archivo (última celda)
       const lastCell = cells.last();
-      const actionElem = lastCell.find('a, button, input').length > 0
-        ? lastCell.find('a, button, input').first()
-        : row.find('a[id*=":dt:"], button[id*=":dt:"], input[id*=":dt:"]').first();
+      const clickable = lastCell.find('a, button, input, img, span[id]').first();
 
-      if (actionElem.length > 0) {
-        const href = actionElem.attr('href');
-        if (href && (href.includes('.pdf') || href.includes('download') || href.startsWith('http'))) {
+      if (clickable.length > 0) {
+        const href = clickable.attr('href');
+        if (href && (href.includes('.pdf') || href.includes('download') || (href.startsWith('http') && !href.endsWith('#')))) {
           pdfUrl = href;
         } else {
-          const buttonId = actionElem.attr('id') || actionElem.attr('name');
-          const formId = actionElem.closest('form').attr('id') || 'listarDetalleInfraccionRAAForm';
-          if (buttonId) {
+          // Si no es un href directo, es una acción de formulario JSF (POST)
+          const targetId =
+            clickable.attr('id') ||
+            clickable.closest('a').attr('id') ||
+            clickable.closest('[id]').attr('id');
+
+          const formId = clickable.closest('form').attr('id') || 'listarDetalleInfraccionRAAForm';
+
+          if (targetId) {
             pdfFormAction = {
               formId: formId,
-              targetComponentId: buttonId,
+              targetComponentId: targetId,
             };
           }
         }

@@ -62,6 +62,33 @@ export class HttpService {
   }
 
   /**
+   * Realiza la descarga de un recurso binario (como un PDF) como Buffer en memoria.
+   */
+  async downloadFileBuffer(
+    url: string,
+    formData?: Record<string, string>
+  ): Promise<AxiosResponse<Buffer>> {
+    Logger.debug(`Descargando Buffer desde: ${url}`);
+
+    if (formData) {
+      const params = new URLSearchParams();
+      for (const [key, value] of Object.entries(formData)) {
+        params.append(key, value);
+      }
+      return this.client.post<Buffer>(url, params.toString(), {
+        responseType: 'arraybuffer',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+      });
+    }
+
+    return this.client.get<Buffer>(url, {
+      responseType: 'arraybuffer',
+    });
+  }
+
+  /**
    * Realiza la descarga de un recurso binario (como un PDF) como Stream.
    */
   async downloadFileStream(

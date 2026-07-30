@@ -21,8 +21,11 @@ pnpm-debug.log*
 dist/
 build/
 out/
+downloads/
+output/
 .next/
 .nuxt/
+s3-downloads/
 
 # Cobertura de pruebas (Jest, Vitest, etc.)
 coverage/
@@ -33,6 +36,7 @@ coverage/
 .eslintcache
 .parcel-cache
 .turbo/
+.localstack/
 
 # Archivos del sistema operativo y del editor
 .DS_Store

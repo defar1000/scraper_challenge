@@ -82,9 +82,40 @@ npm start -- --use-alt
 
 ---
 
+## 🐳 Simulación de S3 con Docker Compose & LocalStack
+
+El proyecto incluye un entorno **Docker Compose con LocalStack** para simular un bucket de **Amazon S3** (`scraper-bucket`) localmente.
+
+### 1. Iniciar el servicio LocalStack S3
+```bash
+docker compose up -d
+```
+*LocalStack creará automáticamente el bucket `s3://scraper-bucket` al iniciar.*
+
+### 2. Ejecutar el scraper (subida automática de PDFs a S3)
+```bash
+npm start -- --use-alt
+```
+*Cada PDF descargado se guardará en la carpeta local `downloads/` y se subirá automáticamente a `s3://scraper-bucket/pdfs/`.*
+
+### 3. Inspeccionar y Visualizar el contenido de S3
+
+- **Listar los PDFs en S3:**
+  ```bash
+  npm run s3:ls
+  ```
+- **Sincronizar/Descargar los PDFs de S3 a la carpeta accesible `s3-downloads/`:**
+  ```bash
+  npm run s3:sync
+  ```
+
+---
+
 ## 📊 Archivos de Salida
 
 Una vez completada la ejecución, los resultados se almacenarán automáticamente en:
-- `output/documents.json`: Lista de metadatos extraídos de los documentos.
+- `output/documents.json`: Lista de metadatos extraídos de los documentos (incluye propiedad `s3Uri`).
 - `output/failed_downloads.json`: Registro detallado de descargas fallidas (si las hubiera) para su posterior reintento.
-- `downloads/`: Archivos PDF descargados con nombres descriptivos sanitizados (`<EXPEDIENTE>_<ID>.pdf`).
+- `downloads/`: Archivos PDF descargados localmente.
+- `s3-downloads/`: Archivos PDF sincronizados desde el bucket S3 de LocalStack (vía `npm run s3:sync`).
+

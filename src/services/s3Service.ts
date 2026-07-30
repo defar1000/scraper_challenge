@@ -64,28 +64,27 @@ export class S3Service {
    * @param s3Key Clave/Ruta dentro del bucket S3 (opcional).
    * @returns URL o URI del objeto en S3.
    */
-  async uploadPdf(localFilePath: string, s3Key?: string): Promise<string> {
-    if (!fs.existsSync(localFilePath)) {
-      throw new Error(`El archivo local no existe: ${localFilePath}`);
+  /**
+   * Sube un buffer directamente a S3 (sin crear archivo temporal).
+   * @param buffer Buffer del archivo PDF.
+   * @param s3Key Clave dentro del bucket (opcional, por defecto nombre del archivo).
+   */
+  async uploadBuffer(buffer: Buffer, s3Key?: string, fileName?: string): Promise<string> {
+    const key = s3Key || (fileName ? `pdfs/${fileName}` : undefined);
+    if (!key) {
+      throw new Error('Debe proporcionar s3Key o fileName para generar la clave S3');
     }
-
-    const fileName = path.basename(localFilePath);
-    const key = s3Key || `pdfs/${fileName}`;
-    const fileBuffer = fs.readFileSync(localFilePath);
-
-    Logger.info(`Subiendo PDF a LocalStack S3: s3://${this.bucketName}/${key}`);
-
+    Logger.info(`Subiendo Buffer PDF a LocalStack S3: s3://${this.bucketName}/${key}`);
     await this.s3Client.send(
       new PutObjectCommand({
         Bucket: this.bucketName,
         Key: key,
-        Body: fileBuffer,
+        Body: buffer,
         ContentType: 'application/pdf',
       })
     );
-
     const s3Uri = `s3://${this.bucketName}/${key}`;
-    Logger.success(`PDF subido correctamente a S3: ${s3Uri}`);
+    Logger.success(`Buffer PDF subido correctamente a S3: ${s3Uri}`);
     return s3Uri;
   }
 

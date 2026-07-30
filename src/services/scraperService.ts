@@ -2,12 +2,14 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { HttpService } from './httpService';
 import { ParserService } from './parserService';
+import { S3Service } from './s3Service';
 import { FailedDownload, ScrapedDocument, ScraperConfig } from '../types/document';
 import { Logger } from '../utils/logger';
 import { executeWithRetry, sleep } from '../utils/rateLimiter';
 
 export class ScraperService {
   private httpService: HttpService;
+  private s3Service: S3Service;
   private config: ScraperConfig;
   private currentViewState: string = '';
   private currentFormId: string = '';
@@ -16,6 +18,7 @@ export class ScraperService {
 
   constructor(config: Partial<ScraperConfig> = {}) {
     this.httpService = new HttpService();
+    this.s3Service = new S3Service();
     this.config = {
       baseUrl:
         config.baseUrl ||
@@ -25,6 +28,7 @@ export class ScraperService {
       requestDelayMs: config.requestDelayMs ?? 1000,
       maxRetries: config.maxRetries ?? 3,
       initialBackoffMs: config.initialBackoffMs ?? 1500,
+      uploadToS3: config.uploadToS3 ?? true,
     };
 
     this.ensureDirectories();
@@ -91,7 +95,7 @@ export class ScraperService {
   }
 
   /**
-   * Descarga el PDF asociado a un documento con reintentos y Exponential Backoff ante errores 429.
+   * Descarga el PDF asociado a un documento con reintentos y Exponential Backoff ante errores
    */
   async downloadPdf(doc: ScrapedDocument): Promise<boolean> {
     if (!doc.pdfUrl && !doc.pdfFormAction) {
@@ -99,10 +103,10 @@ export class ScraperService {
       return false;
     }
 
-    // Nombre de archivo sanitizado (elimina saltos de línea, caracteres inválidos y limita la longitud)
+    // Nombre de archivo sanitizado
     const safeExpediente = doc.expediente
       .replace(/[\r\n\t]+/g, '_')
-      .replace(/[/\\?%*:|"<>]/g, '_')
+      .replace(/[/\\?%*:|\"<>]/g, '_')
       .replace(/\s+/g, '_')
       .substring(0, 50);
     const fileName = `${safeExpediente}_${doc.id}.pdf`;
@@ -111,33 +115,24 @@ export class ScraperService {
     Logger.info(`Iniciando descarga de PDF para: ${doc.expediente}`);
 
     try {
-      await executeWithRetry(
+      // Descargar PDF como Buffer
+      const buffer = await executeWithRetry(
         async () => {
-          let response;
           if (doc.pdfUrl) {
             const downloadUrl = doc.pdfUrl.startsWith('http')
               ? doc.pdfUrl
               : new URL(doc.pdfUrl, this.config.baseUrl).toString();
-            response = await this.httpService.downloadFileStream(downloadUrl);
-          } else if (doc.pdfFormAction) {
+            const resp = await this.httpService.downloadFileBuffer(downloadUrl);
+            return resp.data;
+          } else {
             const formData = {
-              [doc.pdfFormAction.formId]: doc.pdfFormAction.formId,
-              [doc.pdfFormAction.targetComponentId]: doc.pdfFormAction.targetComponentId,
+              [doc.pdfFormAction!.formId]: doc.pdfFormAction!.formId,
+              [doc.pdfFormAction!.targetComponentId]: doc.pdfFormAction!.targetComponentId,
               'javax.faces.ViewState': this.currentViewState,
             };
-            response = await this.httpService.downloadFileStream(this.config.baseUrl, formData);
-          } else {
-            throw new Error('Sin método de descarga de PDF');
+            const resp = await this.httpService.downloadFileBuffer(this.config.baseUrl, formData);
+            return resp.data;
           }
-
-          // Guardar stream en disco
-          const writer = fs.createWriteStream(targetFilePath);
-          response.data.pipe(writer);
-
-          return new Promise<void>((resolve, reject) => {
-            writer.on('finish', resolve);
-            writer.on('error', reject);
-          });
         },
         {
           maxRetries: this.config.maxRetries,
@@ -146,8 +141,23 @@ export class ScraperService {
         }
       );
 
-      doc.pdfPath = targetFilePath;
-      Logger.success(`PDF guardado en: ${targetFilePath}`);
+      // Intentar subir a S3 primero
+      try {
+        await this.s3Service.ensureBucketExists();
+        const s3Uri = await this.s3Service.uploadBuffer(buffer, undefined, fileName);
+        doc.storageType = 's3';
+        doc.savedLocation = s3Uri;
+        Logger.success(`PDF subido a S3: ${s3Uri}`);
+      } catch (s3Error: any) {
+        // Fallback a guardado local
+        Logger.warn(`Fallo al subir a S3, guardando localmente: ${s3Error.message}`);
+        fs.writeFileSync(targetFilePath, buffer);
+        doc.pdfPath = targetFilePath;
+        doc.storageType = 'local';
+        doc.savedLocation = targetFilePath;
+        Logger.success(`PDF guardado localmente en: ${targetFilePath}`);
+      }
+
       return true;
     } catch (error: any) {
       const statusCode = error?.response?.status;
