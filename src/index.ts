@@ -17,11 +17,20 @@ async function main() {
   Logger.info(`Objetivo seleccionado: ${useAlternativeUrl ? 'Sitio Alternativo OEFA (Sin VPN)' : 'Sitio Principal PJ Jurisprudencia (Requiere VPN)'}`);
   Logger.info(`URL: ${targetUrl}`);
 
+  // Permitir limitar páginas vía --max-pages=N
+  const maxPagesArg = process.argv.find(arg => arg.startsWith('--max-pages='));
+  const maxPages = maxPagesArg ? parseInt(maxPagesArg.split('=')[1], 10) : undefined;
+
+  if (maxPages) {
+    Logger.info(`📄 Límite de páginas configurado: ${maxPages}`);
+  }
+
   const scraper = new ScraperService({
     baseUrl: targetUrl,
     requestDelayMs: 1500, // Retardo de 1.5s entre descargas
     maxRetries: 3,        // Máximo 3 reintentos ante error 429
     initialBackoffMs: 1000,
+    maxPages,
   });
 
   try {

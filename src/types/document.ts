@@ -17,6 +17,7 @@ export interface ScrapedDocument {
   pdfPath?: string;
   storageType?: 's3' | 'local';
   savedLocation?: string;
+  pageNumber?: number;
   metadata?: Record<string, string>;
 }
 
@@ -31,6 +32,7 @@ export interface ScraperConfig {
   maxRetries: number;
   initialBackoffMs: number;
   uploadToS3?: boolean;
+  maxPages?: number;
 }
 
 /**

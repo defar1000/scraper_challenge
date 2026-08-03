@@ -8,9 +8,18 @@ import { Logger } from '../utils/logger';
 export class ParserService {
   /**
    * Extrae el valor del token oculto `javax.faces.ViewState`.
-   * En JSF, este token es obligatorio para cualquier petición POST posterior.
+   * Soporta tanto HTML completo como respuestas AJAX parciales de PrimeFaces.
    */
   static extractViewState(html: string): string {
+    if (html.includes('<partial-response')) {
+      const viewStateMatch = html.match(
+        /<update\s+id="[^"]*javax\.faces\.ViewState[^"]*"\s*>\s*<!\[CDATA\[(.*?)\]\]>/s
+      );
+      if (viewStateMatch) {
+        return viewStateMatch[1];
+      }
+    }
+
     const $ = cheerio.load(html);
     const viewState = $('input[name="javax.faces.ViewState"]').val();
 
@@ -19,8 +28,38 @@ export class ParserService {
       return '';
     }
 
-    Logger.debug(`ViewState extraído correctamente (${viewState.substring(0, 30)}...)`);
     return viewState;
+  }
+
+  /**
+   * Extrae el contenido HTML de una respuesta AJAX parcial de PrimeFaces.
+   * PrimeFaces envuelve el HTML actualizado en:
+   * <partial-response><changes><update id="componentId"><![CDATA[...HTML...]]></update></changes></partial-response>
+   */
+  static parseAjaxResponse(xmlResponse: string): string {
+    if (!xmlResponse.includes('<partial-response')) {
+      return xmlResponse; // No es AJAX, devolver tal cual
+    }
+
+    const updateBlocks: string[] = [];
+    const regex = /<update\s+id="([^"]*)"[^>]*>\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*<\/update>/g;
+    let match;
+
+    while ((match = regex.exec(xmlResponse)) !== null) {
+      const updateId = match[1];
+      const content = match[2];
+
+      if (updateId !== 'javax.faces.ViewState' && content.trim().length > 0) {
+        updateBlocks.push(content);
+      }
+    }
+
+    if (updateBlocks.length === 0) {
+      Logger.warn('No se encontraron bloques de contenido en la respuesta AJAX.');
+      return xmlResponse;
+    }
+
+    return updateBlocks.join('\n');
   }
 
   /**
@@ -36,20 +75,23 @@ export class ParserService {
    * Extrae los documentos de la tabla de resultados.
    */
   static parseDocuments(html: string): ScrapedDocument[] {
-    const $ = cheerio.load(html);
+    // Si el HTML es solo un fragmento de filas <tr>, envolverlo para que cheerio lo procese bien
+    let processedHtml = html;
+    if (html.trim().startsWith('<tr')) {
+      processedHtml = `<table><tbody>${html}</tbody></table>`;
+    }
+
+    const $ = cheerio.load(processedHtml);
     const documents: ScrapedDocument[] = [];
 
-    // Función auxiliar para limpiar espacios, tabulaciones y saltos de línea
     const cleanText = (text: string): string => text.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
 
-    // Buscar filas exclusivamente en los tbody de datos de PrimeFaces / JSF
-    const rows = $('tbody[id$=":dt_data"] tr, tbody.ui-datatable-data tr');
+    const rows = $('tbody[id$=":dt_data"] tr, tbody.ui-datatable-data tr, tr[data-ri]');
 
     rows.each((index, element) => {
       const row = $(element);
       const cells = row.find('td');
 
-      // Ignorar filas de mensajes vacíos, filtros o cabeceras
       if (
         cells.length < 3 ||
         row.hasClass('ui-datatable-empty-message') ||
@@ -73,21 +115,17 @@ export class ParserService {
         pdfUrl = pdfLink.attr('href');
       }
 
-      // En JSF PrimeFaces, la descarga de archivo se encuentra en la celda del archivo (última celda)
-      const lastCell = cells.last();
-      const clickable = lastCell.find('a, button, input, img, span[id]').first();
+      const clickable = row.find('a[onclick*="mojarra.jsfcljs"], a[href*=".pdf"], a[href*="download"]').first();
 
       if (clickable.length > 0) {
         const href = clickable.attr('href');
+        const onclick = clickable.attr('onclick') || '';
+
         if (href && (href.includes('.pdf') || href.includes('download') || (href.startsWith('http') && !href.endsWith('#')))) {
           pdfUrl = href;
-        } else {
-          // Si no es un href directo, es una acción de formulario JSF (POST)
-          const targetId =
-            clickable.attr('id') ||
-            clickable.closest('a').attr('id') ||
-            clickable.closest('[id]').attr('id');
-
+        } else if (onclick.includes('mojarra.jsfcljs')) {
+          const match = onclick.match(/'([^']+)'\s*:\s*'([^']+)'/);
+          const targetId = match ? match[1] : clickable.attr('id');
           const formId = clickable.closest('form').attr('id') || 'listarDetalleInfraccionRAAForm';
 
           if (targetId) {
@@ -125,21 +163,86 @@ export class ParserService {
   /**
    * Extrae la información de la paginación de PrimeFaces si está disponible.
    */
-  static parsePagination(html: string): { currentPage: number; totalPages: number; totalRecords: number } {
+  static parsePagination(html: string): {
+    currentPage: number;
+    totalPages: number;
+    totalRecords: number;
+    rowsPerPage: number;
+    paginatorId: string;
+    nextButtonId: string;
+  } {
     const $ = cheerio.load(html);
+
+    // Buscar el componente paginator de PrimeFaces
+    const paginatorContainer = $('.ui-paginator').first();
+    const paginatorId = paginatorContainer.closest('[id]').attr('id') || '';
+
+    // Extraer el texto del indicador de página actual
     const paginatorText = $('.ui-paginator-current').text().trim();
 
-    // Ejemplo de texto: "Página 1 de 5 (50 registros)"
-    const match = paginatorText.match(/Página\s+(\d+)\s+de\s+(\d+)(?:\s+\((\d+)\s+registros\))?/i);
+    let currentPage = 1;
+    let totalPages = 1;
+    let totalRecords = 0;
 
-    if (match) {
-      return {
-        currentPage: parseInt(match[1], 10),
-        totalPages: parseInt(match[2], 10),
-        totalRecords: match[3] ? parseInt(match[3], 10) : 0,
-      };
+    const matchPageOf = paginatorText.match(/[Pp]ágina\s+(\d+)\s+de\s+(\d+)/i);
+    const matchRecordRange = paginatorText.match(/(\d+)\s*-\s*(\d+)\s+de\s+(\d+)/i);
+    const matchParenOf = paginatorText.match(/\((\d+)\s+of\s+(\d+)\)/i);
+
+    if (matchPageOf) {
+      currentPage = parseInt(matchPageOf[1], 10);
+      totalPages = parseInt(matchPageOf[2], 10);
+    } else if (matchRecordRange) {
+      const firstRecord = parseInt(matchRecordRange[1], 10);
+      const lastRecord = parseInt(matchRecordRange[2], 10);
+      totalRecords = parseInt(matchRecordRange[3], 10);
+      const rowsPerPage = lastRecord - firstRecord + 1;
+      currentPage = Math.ceil(firstRecord / rowsPerPage);
+      totalPages = Math.ceil(totalRecords / rowsPerPage);
+    } else if (matchParenOf) {
+      currentPage = parseInt(matchParenOf[1], 10);
+      totalPages = parseInt(matchParenOf[2], 10);
     }
 
-    return { currentPage: 1, totalPages: 1, totalRecords: 0 };
+    const matchTotalReg = paginatorText.match(/\((\d+)\s+registros?\)/i);
+    if (matchTotalReg) {
+      totalRecords = parseInt(matchTotalReg[1], 10);
+    }
+
+    let rowsPerPage = 10;
+    const rowsSelect = $('select.ui-paginator-rpp-options');
+    if (rowsSelect.length > 0) {
+      const selectedVal = rowsSelect.find('option:selected').val();
+      if (selectedVal) {
+        rowsPerPage = parseInt(String(selectedVal), 10) || 10;
+      }
+    } else if (matchRecordRange) {
+      const first = parseInt(matchRecordRange[1], 10);
+      const last = parseInt(matchRecordRange[2], 10);
+      rowsPerPage = last - first + 1;
+    }
+
+    // Buscar el botón de "siguiente página"
+    const nextButton = paginatorContainer.find('.ui-paginator-next, a[aria-label="Next Page"], .ui-paginator-page + .ui-paginator-next');
+    const nextButtonId = nextButton.attr('id') || '';
+
+    Logger.info(
+      `📄 Paginación detectada: Página ${currentPage}/${totalPages}` +
+      (totalRecords ? ` (${totalRecords} registros)` : '') +
+      ` | Rows/Page: ${rowsPerPage}`
+    );
+
+    return { currentPage, totalPages, totalRecords, rowsPerPage, paginatorId, nextButtonId };
+  }
+
+  /**
+   * Extrae el ID del widget de datos (datatable) de PrimeFaces para construir los parámetros
+   * de paginación correctos.
+   */
+  static parseDatatableWidgetId(html: string): string {
+    const $ = cheerio.load(html);
+
+    // PrimeFaces usa un div con class ui-datatable y un id que es la base para el paginator
+    const datatable = $('div.ui-datatable[id], table.ui-datatable[id]').first();
+    return datatable.attr('id') || '';
   }
 }

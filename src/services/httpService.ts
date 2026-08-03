@@ -14,7 +14,6 @@ export class HttpService {
   constructor() {
     this.cookieJar = new CookieJar();
     
-    // Instancia de Axios envuelta con soporte para CookieJar
     this.client = wrapper(
       axios.create({
         withCredentials: true,
@@ -35,7 +34,6 @@ export class HttpService {
    * Realiza una petición GET inicial para obtener la página y la cookie de sesión.
    */
   async get(url: string, config?: AxiosRequestConfig): Promise<AxiosResponse<string>> {
-    Logger.debug(`GET Request a: ${url}`);
     return this.client.get<string>(url, config);
   }
 
@@ -47,7 +45,6 @@ export class HttpService {
     formData: Record<string, string>,
     additionalHeaders?: Record<string, string>
   ): Promise<AxiosResponse<string>> {
-    Logger.debug(`POST Form Request a: ${url}`);
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(formData)) {
       params.append(key, value);
@@ -68,8 +65,6 @@ export class HttpService {
     url: string,
     formData?: Record<string, string>
   ): Promise<AxiosResponse<Buffer>> {
-    Logger.debug(`Descargando Buffer desde: ${url}`);
-
     if (formData) {
       const params = new URLSearchParams();
       for (const [key, value] of Object.entries(formData)) {
@@ -95,8 +90,6 @@ export class HttpService {
     url: string,
     formData?: Record<string, string>
   ): Promise<AxiosResponse<NodeJS.ReadableStream>> {
-    Logger.debug(`Descargando Stream desde: ${url}`);
-    
     if (formData) {
       const params = new URLSearchParams();
       for (const [key, value] of Object.entries(formData)) {
@@ -115,9 +108,6 @@ export class HttpService {
     });
   }
 
-  /**
-   * Obtiene la jarra de cookies actual (útil para depuración o reinspección).
-   */
   getCookieJar(): CookieJar {
     return this.cookieJar;
   }
