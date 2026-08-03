@@ -11,3 +11,17 @@ services:
     volumes:
       - "./docker/localstack/init-s3.sh:/etc/localstack/init/ready.d/init-s3.sh"
       - "./.localstack:/var/lib/localstack"
+
+  scraper:
+    build: .
+    container_name: scraper_app
+    depends_on:
+      - localstack
+    environment:
+      - AWS_ENDPOINT=http://localstack:4566
+      - AWS_REGION=us-east-1
+      - AWS_ACCESS_KEY_ID=test
+      - AWS_SECRET_ACCESS_KEY=test
+    volumes:
+      - .:/app
+      - /app/node_modules
