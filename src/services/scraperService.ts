@@ -17,6 +17,24 @@ export class ScraperService {
   private failedDownloads: FailedDownload[] = [];
   private lastSearchParams: Record<string, string> = {};
 
+  private loadState(): number {
+    const stateFile = path.join(this.config.outputDir, 'state.json');
+    if (fs.existsSync(stateFile)) {
+      try {
+        const state = JSON.parse(fs.readFileSync(stateFile, 'utf-8'));
+        return state.lastPage || 1;
+      } catch (e) {
+        Logger.warn('No se pudo leer el archivo de estado, iniciando desde página 1.');
+      }
+    }
+    return 1;
+  }
+
+  private saveState(page: number): void {
+    const stateFile = path.join(this.config.outputDir, 'state.json');
+    fs.writeFileSync(stateFile, JSON.stringify({ lastPage: page, timestamp: new Date().toISOString() }, null, 2));
+  }
+
   constructor(config: Partial<ScraperConfig> = {}) {
     this.httpService = new HttpService();
     this.s3Service = new S3Service();
@@ -281,13 +299,31 @@ export class ScraperService {
     Logger.info(`\n🔢 Total de páginas a procesar: ${maxPages} (de ${pagination.totalPages} disponibles)`);
     Logger.info(`📊 Datatable ID: "${datatableId}"`);
 
-    // Procesar página 1 (ya la tenemos)
-    Logger.info(`\n========== PÁGINA 1 / ${maxPages} ==========`);
-    await this.processPageDocuments(docs, 1);
-    this.saveOutputFiles(); // Guardado incremental
+    // Cargar estado para checkpointing
+    const startPage = this.loadState();
+    Logger.info(`\n🏁 Estado cargado. Iniciando desde página ${startPage}`);
+
+    // Si empezamos desde una página > 1, necesitamos navegar hasta ella
+    let currentPage = 1;
+    if (startPage > 1) {
+      Logger.info(`\n⏩ Saltando páginas hasta la ${startPage}...`);
+      for (let p = 2; p <= startPage; p++) {
+        await sleep(this.config.requestDelayMs);
+        const result = await this.navigateToPage(p, pagination.rowsPerPage, datatableId);
+        this.scrapedDocuments.push(...result.documents);
+        currentPage = p;
+      }
+    } else {
+      // Procesar página 1 (ya la tenemos)
+      Logger.info(`\n========== PÁGINA 1 / ${maxPages} ==========`);
+      await this.processPageDocuments(docs, 1);
+      this.saveOutputFiles(); // Guardado incremental
+      this.saveState(1);
+      currentPage = 1;
+    }
 
     // Iterar por las páginas restantes
-    for (let page = 2; page <= maxPages; page++) {
+    for (let page = currentPage + 1; page <= maxPages; page++) {
       Logger.info(`\n========== PÁGINA ${page} / ${maxPages} ==========`);
 
       // Delay de cortesía antes de navegar a la siguiente página
@@ -304,6 +340,7 @@ export class ScraperService {
         this.scrapedDocuments.push(...result.documents);
         await this.processPageDocuments(result.documents, page);
         this.saveOutputFiles(); // Guardado incremental tras cada página
+        this.saveState(page);
       } catch (error: any) {
         Logger.error(`Error al navegar a página ${page}: ${error.message}. Continuando...`);
         break;

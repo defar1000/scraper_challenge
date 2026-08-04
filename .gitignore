@@ -26,6 +26,7 @@ output/
 .next/
 .nuxt/
 s3-downloads/
+.localstack/
 
 # Cobertura de pruebas (Jest, Vitest, etc.)
 coverage/

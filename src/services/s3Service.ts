@@ -25,7 +25,7 @@ export class S3Service {
   constructor(config: Partial<S3Config> = {}) {
     this.bucketName = config.bucketName || process.env.S3_BUCKET_NAME || 'scraper-bucket';
 
-    const endpoint = config.endpoint || process.env.S3_ENDPOINT || 'http://localhost:4566';
+    const endpoint = config.endpoint || process.env.AWS_ENDPOINT || 'http://localhost:4566';
     const region = config.region || process.env.AWS_REGION || 'us-east-1';
     const accessKeyId = config.accessKeyId || process.env.AWS_ACCESS_KEY_ID || 'test';
     const secretAccessKey = config.secretAccessKey || process.env.AWS_SECRET_ACCESS_KEY || 'test';
